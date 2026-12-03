@@ -141,7 +141,8 @@ func detected(devs Devices, prev Choices) string {
 	}
 	sinks := deviceLabels(devs.Sinks)
 	for i, d := range devs.Sinks {
-		sinks[i] += correctionLabel(Output{Desc: d.Desc, Model: d.Model})
+		o := Output{Desc: d.Desc, Model: d.Model}
+		sinks[i] += correctionLabel(o) + latencyLabel(o)
 	}
 	list("Outputs", sinks)
 	mics := deviceLabels(devs.Sources)

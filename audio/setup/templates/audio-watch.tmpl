@@ -12,7 +12,10 @@
 #    at all times: a default picked by hand is put back at once (an app can
 #    still record from another microphone chosen in its own settings);
 #  - restarts KDE's daemon when the default output becomes a device that has
-#    just appeared, so the volume keys follow it (see kde_follow_default).
+#    just appeared, so the volume keys follow it (see kde_follow_default);
+#  - makes the delay announced by an output true when its model is known to
+#    declare a wrong one, so players keep picture and sound together (see
+#    set_offset).
 
 export LC_ALL=C   # `pactl subscribe` is parsed below, and it is translated
 
@@ -41,11 +44,23 @@ RANKED_MICS=(
   "{{.}}"
 {{- end}}
 )
+# Outputs that declare a wrong delay: what to add to it, in microseconds, at
+# each sample rate ("output rate").
+LATENCY=(
+{{- range .Latencies}}
+  "{{.Sink}}"
+{{- end}}
+)
+declare -A offset
+{{- range $l := .Latencies}}{{range .Offsets}}
+offset["{{$l.Sink}} {{.Rate}}"]={{.Usec}}
+{{- end}}{{end}}
 
 declare -A eq     # equalized devices there at the last pass
 declare -A tone   # device -> pid of its tone (kept while the device is there)
 declare -A node   # device -> node id its volume is read on
 declare -A level  # device -> the volume its tone is sized for
+declare -A synced # device -> the sample rate its delay offset was set for
 present=unset     # ranked outputs and mics there at the last pass
 settle=""         # set: a volume moved, the tones are replayed once it settles
 declare -A fresh  # output -> $SECONDS when it appeared (none at the first pass)
@@ -113,6 +128,33 @@ volume_moved() {
   done
 }
 
+# Players delay the picture by the latency the output announces, and for a
+# Bluetooth device most of it is what the device declares. The Shokz OpenRun
+# Pro 2 declares 150 ms and takes 277 (measured with a microphone): the sound
+# trailed the picture by a tenth of a second. The port's latency offset adds
+# the difference to what is announced; the real delay doesn't move. A headset
+# buffers so many samples, so that delay follows the sample rate, and the rate
+# is picked at each connection (the same headset: 48 kHz when the PC called it,
+# 44.1 kHz when it came back by itself, 301 ms then) — hence an offset per
+# rate, set when the device appears and again if its rate changes. A rate that
+# has no offset leaves the port as it is.
+set_offset() {
+  local rate port card usec
+  read -r rate port card < <(pactl list sinks | awk -v s="$1" '
+    $1 == "Name:" { on = ($2 == s) }
+    on && $1 == "Sample" && $2 == "Specification:" { rate = $NF; sub(/Hz$/, "", rate) }
+    on && $1 == "device.name" { gsub(/"/, "", $3); card = $3 }
+    on && $1 == "Active" && $2 == "Port:" { port = $3 }
+    END { print rate, port, card }')
+  [ -n "$card" ] || return   # not read: tried again at the next pass
+  [ "${synced[$1]:-}" != "$rate" ] || return
+  synced[$1]=$rate
+  usec=${offset["$1 $rate"]:-}
+  [ -n "$usec" ] || return
+  pactl set-port-latency-offset "$card" "$port" "$usec" &&
+    echo "delay offset on $1: $((usec / 1000)) ms at $rate Hz"
+}
+
 # KDE's volume keys act on the default output as KDE sees it (kded6's
 # audioshortcutsservice). On 2026-11-16 the soundbar dropped and came back
 # 15 s later: KDE followed the drop to the headset, then missed the return,
@@ -158,6 +200,14 @@ reconcile() {
         eq[$sink]=1
         echo "equalizer state applied on $sink"
       fi
+    fi
+  done
+
+  for sink in "${LATENCY[@]}"; do
+    if grep -qxF -- "$sink" <<<"$sinks"; then
+      set_offset "$sink"
+    else
+      unset "synced[$sink]"
     fi
   done
 

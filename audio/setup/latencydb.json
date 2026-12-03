@@ -1,0 +1,9 @@
+[
+  {
+    "id": "bluetooth:02b0:0000",
+    "device": "OpenRun Pro 2 by Shokz",
+    "name": "Shokz OpenRun Pro 2",
+    "source": "64 noise bursts recorded by a USB microphone against the driver, 2026-12-03: 277 ms at 48 kHz and 301 ms at 44.1 kHz, where the headset declares 150",
+    "offset_ms": { "44100": 130, "48000": 105 }
+  }
+]

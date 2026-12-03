@@ -136,6 +136,7 @@ type tmplData struct {
 	EQParamsOn     string   // Props for pw-cli: the equalizer graph / none
 	EQParamsOff    string
 	RankedSinks    []string
+	Latencies      []Latency // outputs whose announced delay gets an offset
 	RankedSources  []string
 	BTPriorities   []PriorityRule
 	ALSAPriorities []PriorityRule
@@ -269,6 +270,11 @@ func Render(c Choices, stagingDir string) ([]string, error) {
 		}
 		data.EQParamsOn = eqProps(graph)
 	}
+	lat, err := latencies(c)
+	if err != nil {
+		return nil, err
+	}
+	data.Latencies = lat
 	for i, m := range c.Mics {
 		rule := PriorityRule{m.Source, micPrio(i, len(c.Mics))}
 		switch {
@@ -390,7 +396,7 @@ func outputLines(c Choices) []string {
 		if o.Keepalive {
 			line += " — keepalive " + toneLabel(o.toneHz(), o.toneVol())
 		}
-		lines[i] = fmt.Sprintf("%d. %s%s", i+1, line, correctionLabel(o))
+		lines[i] = fmt.Sprintf("%d. %s%s%s", i+1, line, correctionLabel(o), latencyLabel(o))
 	}
 	return lines
 }

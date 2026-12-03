@@ -622,3 +622,67 @@ func TestModelID(t *testing.T) {
 		}
 	}
 }
+
+// TestRenderLatency: an output whose model declares a wrong delay gets its
+// offsets, per sample rate, in audio-watch; the device name ties a Bluetooth
+// entry to one product, and the user's database comes first.
+func TestRenderLatency(t *testing.T) {
+	shokz := Output{Sink: "bluez_output.AA_BB.1", Desc: "OpenRun Pro 2 by Shokz", Model: "bluetooth:02b0:0000"}
+	c := Choices{Outputs: []Output{
+		shokz,
+		{Sink: "bluez_output.CC_DD.1", Desc: "Same chipset", Model: "bluetooth:02b0:0000"},
+	}}
+	home, _ := render(t, c)
+	watch := home(".local/bin/audio-watch")
+	for _, want := range []string{
+		"LATENCY=(\n  \"bluez_output.AA_BB.1\"\n)\n",
+		"declare -A offset\noffset[\"bluez_output.AA_BB.1 44100\"]=130000\noffset[\"bluez_output.AA_BB.1 48000\"]=105000\n",
+	} {
+		if !strings.Contains(watch, want) {
+			t.Errorf("audio-watch lacks %q", want)
+		}
+	}
+	if strings.Contains(watch, `offset["bluez_output.CC_DD.1`) {
+		t.Error("another product with the same chipset ids must get no offset")
+	}
+	if out, err := exec.Command("bash", "-n", filepath.Join(os.Getenv("HOME"), ".local/bin/audio-watch")).CombinedOutput(); err != nil {
+		t.Errorf("audio-watch failed bash -n: %v\n%s", err, out)
+	}
+	if got, want := latencyLabel(shokz), " — delay corrected: +130 ms at 44.1 kHz, +105 ms at 48 kHz"; got != want {
+		t.Errorf("label %q, want %q", got, want)
+	}
+
+	// The user's entry for the same device replaces the built-in one.
+	if err := os.MkdirAll(filepath.Dir(userLatencyDBPath()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mine := `[{"id": "bluetooth:02b0:0000", "device": "OpenRun Pro 2 by Shokz", "name": "Mine", "offset_ms": {"48000": -20}}]`
+	if err := os.WriteFile(userLatencyDBPath(), []byte(mine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := latencies(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got[0].Offsets) != 1 || got[0].Offsets[0] != (RateOffset{48000, -20000}) {
+		t.Errorf("got %+v", got)
+	}
+
+	// A broken user database stops the render instead of dropping the offsets.
+	if err := os.WriteFile(userLatencyDBPath(), []byte(`[{"id": "usb:1:2", "offset_ms": {"48000": 5000}}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Render(c, t.TempDir()); err == nil {
+		t.Error("an offset past a second must be rejected")
+	}
+}
+
+// TestRenderNoLatency: with no known model the list is empty and the script
+// still parses.
+func TestRenderNoLatency(t *testing.T) {
+	home, _ := render(t, Choices{Outputs: []Output{{Sink: "alsa_output.x", Desc: "Speakers"}}})
+	if watch := home(".local/bin/audio-watch"); !strings.Contains(watch, "LATENCY=(\n)\ndeclare -A offset\n\n") {
+		i := strings.Index(watch, "LATENCY=(")
+		t.Errorf("unexpected empty list:\n%s", watch[i:i+60])
+	}
+}

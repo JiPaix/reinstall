@@ -233,6 +233,23 @@ gotchas below. What was written but never run for real is listed in two skills: 
   device at 100 %. The tone carries `node.dont-move`: boosted, it must never be dragged to
   a headset. `channelmix.lock-volumes = true` (`pw-cli set-param <node> Props`) freezes a
   node's applied volume — pactl still reports the requested one — a guard for live tests.
+- **Delay offsets** are per model and per sample rate, never asked. Players (Firefox, mpv)
+  delay the picture by the latency the output announces, and a Bluetooth device's share of
+  it is whatever the device declares. The Shokz OpenRun Pro 2 declares 150 ms and takes 277
+  at 48 kHz, 301 at 44.1 kHz (2026-12-03): its buffer is a number of samples, and the rate
+  is picked at each connection — 48 kHz when the PC calls it or renegotiates, 44.1 kHz when
+  the headset comes back by itself. `audio/setup/latencydb.json` (plus
+  `~/.config/soundbar-setup/latencydb.json`, user entries win; same `id`/`device` key as
+  the EQ database) holds `offset_ms` per rate, and `audio-watch` sets it with `pactl
+  set-port-latency-offset` when the output appears and when its rate changes; a rate with no
+  entry leaves the port alone. Not a WirePlumber rule: the rate isn't known before the
+  device connects. It moves the picture only — the real delay has no knob (SBC only). To
+  measure a device: hold a microphone against it, record that mic and the output's monitor
+  in ONE two-channel stream (`pw-record --target 0`, then `pw-link` each port), play noise
+  bursts, correlate, and subtract the mic's capture latency (its `Latency` param: one
+  quantum plus the ALSA headroom). The delay swings ±15 ms over a minute, so measure for a
+  minute. The Shokz phone app, when open, makes the stream click and the announced latency
+  climb by steps (`total latency:` in WirePlumber's journal): close it first.
 - Restarting PipeWire/WirePlumber disconnects every Bluetooth audio device and they don't
   come back on their own. So `audio.sh` restarts before the wizard only when it removed a
   config, `restart_pipewire` reconnects the devices that had a node (retrying), and the
