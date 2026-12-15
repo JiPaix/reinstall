@@ -371,7 +371,7 @@ gotchas below. What was written but never run for real is listed in two skills: 
   Assistant's RTSP address holds it; tablet-server-run sources it), `CAMERA_FACING` in
   `server.env`. The "resume streams at boot" and watchdog switches: the watchdog is set by
   the API, resume is screen-only and needn't be on. `dumpsys media.camera` cut short (`grep
-  -m`, `head`) killed the camera HAL once: dump to a file. The `ha` session's
+  -m`, `head`) killed the camera HAL once: dump to a file. The Home Assistant session's
   `ha-android-devices` skill describes this: tell it when it changes.
 - Moonlight on command needs the PC's id and the app's: `sunshine_uuid` reads
   `~/.config/sunshine/sunshine_state.json`, `sunshine_app_id` computes Sunshine's own id

@@ -85,7 +85,7 @@ Left: a normal run (no `--local`) of `screen.sh` and `android.sh` that fetches t
   never tried: a dongle unplugged and plugged back, and a file in
   `~/.config/soundbar-setup/mics/` replacing the built-in chain (unit-tested only).
 
-## Home Assistant side (the `ha` session's, on the server)
+## Home Assistant side (the Home Assistant session's, on the server; `ha` below)
 
 - The switch "Moonlight tablette" through tablet-server was tested end to end by `ha` on
   2026-10-12. Not tried: the voice command ("allume Moonlight tablette"), and a TV ↔ PC
