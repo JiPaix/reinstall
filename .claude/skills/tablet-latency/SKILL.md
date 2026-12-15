@@ -24,7 +24,7 @@ measured with a microphone next to the tablet.
 - Read the tablet's address and slug from `~/.config/tablet-sink/*.conf`.
 - Check the tablet answers: `ssh -n -p 8022 <ip> 'timeout 5 pactl list short sinks'` must
   list `tablet … module-aaudio-sink.c`. If `pactl` hangs there, the daemon is deadlocked
-  (see CLAUDE.md, "Tablet audio"); the boot script's watchdog replaces it within ~40 s.
+  (see the `android-tablet` skill, "Tablet audio"); the boot script's watchdog replaces it within ~40 s.
 - Note the network baseline: `ping -c 50 -i 0.2 -q <ip>` (max and mdev matter, not the average).
 
 ## Procedure

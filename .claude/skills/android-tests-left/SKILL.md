@@ -7,12 +7,12 @@ description: The tests of android.sh (an Android tablet as music player, network
 
 `android.sh` was written and tested on 2026-10-04 against one tablet (Lenovo TB128FU,
 Android 13, already set up by hand) from one PC, then reworked on 2026-10-12 (components,
-tablet-server, menu by category). Read the `android.sh` gotchas at the end of `CLAUDE.md`
-first: they hold the design and every trap met so far. Tests outside the tablet (screen,
-audio, release) are in the `tests-left` skill.
+tablet-server, menu by category). Load the `android-tablet` skill first: it holds the
+design and every trap met so far. Tests outside the tablet (screen, audio, release) are in
+the `tests-left` skill.
 
 When a test below passes, delete its section here (and tell the user); when it fails, fix
-`android.sh` and note the trap in `CLAUDE.md`.
+`android.sh` and note the trap in the `android-tablet` skill.
 
 ## Already tested — don't redo
 
@@ -183,7 +183,7 @@ The profile stays in the installer. android.sh itself never ran it:
 - a run without `--local`: needs a Release that has `tablet-peq.so`;
 - `tablet-latency` once with the EQ: the filter sink should add nothing measurable.
 
-The jack: **fixed and tested the same day** (CLAUDE.md, Android tablet). Pulled and put back
+The jack: **fixed and tested the same day** (the `android-tablet` skill, "Tablet audio"). Pulled and put back
 while music played (19:49): Android moved the stream both ways, a new stream opened in
 0.2 s, same daemon, watchdog quiet. Left to see: a long run of plugs (`no_close_hack`
 never closes the old stream, one leaked per move; check the daemon's memory after a few
@@ -213,7 +213,7 @@ restarted" line in `~/keepalive.log`. Not yet seen:
 ## Half done — Wireless debugging at boot (adbwifi, 2026-11-15)
 
 `tablet/adbwifi/` (`net.homelab.adbwifi`, built by Input Home's `build.sh`, Release asset
-`tablet-adbwifi.apk`) is installed by `install_adbwifi` at STEP 4; CLAUDE.md ("Channels")
+`tablet-adbwifi.apk`) is installed by `install_adbwifi` at STEP 4; the `android-tablet` skill ("Channels")
 says how it works. Tested on the kitchen tablet:
 - the setting turned off by hand → the app's job turned it back on, new port, the PC's
   pairing still valid;
@@ -239,7 +239,7 @@ Not yet seen:
 ## Half done — the camera component (LensCast, 2026-11-15)
 
 Component 5 of `android.sh` (`apply_camera`) and tablet-server's keeper
-(`tablet/camera.go`); CLAUDE.md ("The camera") says how it works and why. `cmd appops set
+(`tablet/camera.go`); the `android-tablet` skill ("The camera") says how it works and why. `cmd appops set
 --uid … CAMERA allow` exits 0 and changes nothing on Android 13.
 
 Tested on the kitchen tablet, 2026-11-15:
