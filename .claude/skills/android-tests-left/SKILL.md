@@ -274,6 +274,28 @@ Not yet seen:
   live test, and its `tablet-server-run` predates sourcing `~/.config/lenscast/credentials`:
   a full run of `android.sh` rewrites both.
 
+## To do — the sound watchdog and the RTSP check, on a real tablet
+
+Both only ran on the PC: the generated boot script in a sandbox (a fake daemon started by
+its full path, killed through `/proc`), `tablet/rtsp.go` against a fake RTSP server
+written from LensCast's v0.2.6 source — not against the LensCast the tablet runs.
+
+After a full run from a Release that has them (or `--local`):
+- `tablet-server.log` has no `camera: the RTSP stream can't be checked` line and `GET
+  /state` says `camera: ok`: the login (Digest or Basic) and the SETUP URL fit the
+  installed LensCast. A `can't be checked: … RTSP 401`/`461`/`404` line means its RTSP
+  dialect differs: fix `rtsp.go`, the keeper meanwhile judges on `/snapshot` alone;
+- Home Assistant's own view of the camera doesn't stutter once a minute (each check's PLAY
+  forces a keyframe);
+- `no_stream`, for real: with Home Assistant not showing the camera, `PUT /api/settings`
+  with `rtspEnabled: false` (the login cookie) → port 8554 refused → `no_stream` twice,
+  then a recovery that can't help → `failed`; put the setting back → `ok` at the next look;
+- autospawn off (cuts the music for ~40 s: ask first): `kill -9` the daemon found through
+  `/proc`, then `timeout 10 pactl info` must fail at once instead of starting one; within
+  ~40 s the watchdog starts a daemon with `--exit-idle-time=-1` and logs one "replaced";
+- a hung daemon (same warning): `kill -STOP` it → `pactl` times out → the watchdog kills
+  it, one "replaced" line, the player back in Music Assistant.
+
 ## Half done — Dolby off (checked at the reboot of 2026-11-01)
 
 After the reboot: `dumpsys media.audio_flinger` shows no `DAP` effect and music plays, so

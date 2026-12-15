@@ -18,7 +18,11 @@ type fakeLens struct {
 	up       bool // the web server answers
 	hasCam   bool // the streaming service got the camera
 	broken   bool // the camera HAL is lost: nothing brings frames back
-	selected int  // 0 = back, 1 = front, as on the TB128FU
+	encoder  bool // the encoder is dead: stills, and nothing over RTSP
+	stuck    bool // and a stream restart doesn't revive it
+	rtspErr  error
+	plays    int
+	selected int // 0 = back, 1 = front, as on the TB128FU
 	restarts int
 	lensSets int
 }
@@ -30,8 +34,20 @@ func (l *fakeLens) frames() (bool, error) {
 	return l.hasCam && !l.broken, nil
 }
 
+func (l *fakeLens) media() (int, error) {
+	l.plays++
+	if l.rtspErr != nil {
+		return 0, l.rtspErr
+	}
+	if l.encoder {
+		return 0, nil
+	}
+	return rtspEnough, nil
+}
+
 func (l *fakeLens) restartStream() error {
 	l.restarts++
+	l.encoder = l.encoder && l.stuck
 	l.hasCam = strings.HasPrefix(firstWord(l.tablet.dump), lenscastPackage+"/")
 	return nil
 }
@@ -160,6 +176,85 @@ func TestCameraBackoff(t *testing.T) {
 	s.checkCamera()
 	if s.cameraStatus() != cameraOK || s.cam.backoff != 0 || s.cam.fails != 0 {
 		t.Errorf("after a fix: %s, backoff %s, fails %d", s.cameraStatus(), s.cam.backoff, s.cam.fails)
+	}
+}
+
+// The encoder died (2026-12-13): stills go on, RTSP answers and carries
+// nothing. Two such looks, then the same recovery, which restarts the stream.
+func TestCameraDeadEncoder(t *testing.T) {
+	f := &fake{dump: dumpHA, obey: true}
+	l := &fakeLens{up: true, hasCam: true, selected: 1}
+	s := cameraServer(f, l)
+	s.checkCamera()
+	if s.cameraStatus() != cameraOK || l.plays != 1 {
+		t.Fatalf("healthy: %s after %d play(s)", s.cameraStatus(), l.plays)
+	}
+
+	l.encoder = true
+	s.checkCamera()
+	b, _ := json.Marshal(s.state())
+	if !strings.Contains(string(b), `"camera":"no_stream"`) || l.restarts != 0 {
+		t.Fatalf("one look without video: %s, %d restart(s)", b, l.restarts)
+	}
+	s.checkCamera()
+	if s.cameraStatus() != cameraOK || l.restarts != 1 || count(f.started, lenscastActivity) != 1 {
+		t.Errorf("after the recovery: %s, %d restart(s), started %v", s.cameraStatus(), l.restarts, f.started)
+	}
+	if s.display() != displayHA {
+		t.Error("the dashboard should be back")
+	}
+}
+
+// A stream that can't be played at all (the login refused, four clients on
+// it) says nothing of the camera: the still decides, nothing is restarted.
+func TestCameraStreamUnasked(t *testing.T) {
+	f := &fake{dump: dumpHA, obey: true}
+	l := &fakeLens{up: true, hasCam: true, selected: 1, rtspErr: errors.New("DESCRIBE: RTSP 401")}
+	s := cameraServer(f, l)
+	for range 3 {
+		s.checkCamera()
+	}
+	if s.cameraStatus() != cameraOK || l.restarts != 0 || len(f.started) != 0 {
+		t.Errorf("%s, %d restart(s), started %v", s.cameraStatus(), l.restarts, f.started)
+	}
+}
+
+// A dead encoder, then a stream that can't even be played (Home Assistant's
+// retries on LensCast's four places): still a miss, the recovery runs all the
+// same. The stream it restarts, unplayable too, is judged on its picture —
+// and on its video as soon as it can be played again.
+func TestCameraDeadEncoderThenUnasked(t *testing.T) {
+	f := &fake{dump: dumpHA, obey: true}
+	l := &fakeLens{up: true, hasCam: true, selected: 1, encoder: true, stuck: true}
+	s := cameraServer(f, l)
+	s.checkCamera()
+	if s.cameraStatus() != cameraNoStream {
+		t.Fatalf("one look without video: %s", s.cameraStatus())
+	}
+	l.rtspErr = errors.New("DESCRIBE: EOF")
+	s.checkCamera()
+	if s.cameraStatus() != cameraOK || l.restarts != 1 {
+		t.Fatalf("unplayable after the restart: %s after %d restart(s)", s.cameraStatus(), l.restarts)
+	}
+	l.rtspErr = nil
+	s.checkCamera()
+	s.checkCamera()
+	if s.cameraStatus() != cameraFailed || l.restarts != 2 || s.cam.backoff != cameraRetryMin {
+		t.Errorf("played again, still dead: %s after %d restart(s), backoff %s", s.cameraStatus(), l.restarts, s.cam.backoff)
+	}
+}
+
+// No picture, cured by the recovery, while the stream can't be played: the
+// still decides, whatever the stream did before.
+func TestCameraNoFramesForgetsNoVideo(t *testing.T) {
+	f := &fake{dump: dumpHA, obey: true}
+	l := &fakeLens{up: true, hasCam: true, selected: 1, encoder: true, stuck: true}
+	s := cameraServer(f, l)
+	s.checkCamera() // no_stream
+	l.hasCam, l.rtspErr = false, errors.New("DESCRIBE: RTSP 401")
+	s.checkCamera() // no_frames: the recovery brings the picture back
+	if s.cameraStatus() != cameraOK || l.restarts != 1 {
+		t.Errorf("%s after %d restart(s)", s.cameraStatus(), l.restarts)
 	}
 }
 

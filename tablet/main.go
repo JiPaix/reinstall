@@ -9,7 +9,8 @@
 //	GET  /healthz               -> liveness probe
 //
 // With the camera component, /state also says whether LensCast streams, and a
-// keeper brings its stream back when no frame comes out (camera.go).
+// keeper brings its stream back when no frame comes out, or no video over
+// RTSP (camera.go).
 //
 // "moonlight" as a display state means the stream itself: Moonlight's stream
 // screen is in front AND holds the focus. Its error box ("connection

@@ -122,6 +122,13 @@ LENSCAST_APP=com.raulshma.lenscast
 LENSCAST_PORT=8080   # its web server and API, on the tablet
 RTSP_PORT=8554
 LENSCAST_CREDS='~/.config/lenscast/credentials'   # on the tablet; kept across runs
+# The tablet's PulseAudio, found by its name in /proc and never with `pgrep -x`
+# / `pkill -x`: Termux's compare with the command as it was typed, and a daemon
+# started by a client (libpulse's autospawn) runs under its full path. On
+# 2026-12-11 the watchdog killed nothing that way, and cut the player every
+# 30 s for four days.
+PULSE_RUNS='grep -qx pulseaudio /proc/[0-9]*/comm 2>/dev/null'
+PULSE_KILL='for p in $(grep -lx pulseaudio /proc/[0-9]*/comm 2>/dev/null | cut -d/ -f3); do kill -9 "$p"; done'
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -562,7 +569,7 @@ detect_existing() {
       sed -n 's/^load-module module-native-protocol-tcp.*auth-ip-acl=\([^ ]*\).*/acl=\1/p; s/^load-module module-native-protocol-tcp.*auth-anonymous.*/acl=any/p' $TERMUX_PREFIX/etc/pulse/default.pa.d/50-reinstall.pa 2>/dev/null
       sed -n 's/^# speakers: /eq=/p' $TERMUX_PREFIX/etc/pulse/default.pa.d/50-reinstall.pa 2>/dev/null
       pgrep -x squeezelite >/dev/null && echo run_squeezelite=yes
-      pgrep -x pulseaudio >/dev/null && echo run_pulseaudio=yes
+      $PULSE_RUNS && echo run_pulseaudio=yes
       sed -n \"s/^TABLET_NAME='\\(.*\\)'\$/server=\\1/p; s/^COMPONENTS='\\(.*\\)'\$/components=\\1/p\" ~/.config/tablet-server/server.env 2>/dev/null
       pgrep -x tablet-server >/dev/null && echo run_server=yes
     " || true)"
@@ -787,10 +794,20 @@ add_allowed_ips() {
 
   # The module is reloaded rather than the daemon restarted: the music keeps
   # playing, and the PCs already connected come back by themselves in seconds.
-  tablet_ssh "sed -i 's|^load-module module-native-protocol-tcp.*|load-module module-native-protocol-tcp port=$PULSE_PORT auth-ip-acl=$acl|' $pa_conf
-timeout 10 pactl unload-module module-native-protocol-tcp
-timeout 10 pactl load-module module-native-protocol-tcp port=$PULSE_PORT 'auth-ip-acl=$acl' >/dev/null"
-  print_ok "Added:$added"
+  # A daemon that isn't answering right now is waited for: no client starts one
+  # any more, the boot script's watchdog does, within a minute.
+  tablet_ssh "sed -i 's|^load-module module-native-protocol-tcp.*|load-module module-native-protocol-tcp port=$PULSE_PORT auth-ip-acl=$acl|' $pa_conf"
+  if ! tablet_ssh 'for i in $(seq 60); do timeout 5 pactl info >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1'; then
+    print_error "PulseAudio doesn't answer on the tablet, and its watchdog hasn't brought it back within a minute."
+    print_info "The new list is in its config and applies when it starts — run this again once the tablet plays."
+    exit 1
+  elif tablet_ssh "timeout 10 pactl unload-module module-native-protocol-tcp
+timeout 10 pactl load-module module-native-protocol-tcp port=$PULSE_PORT 'auth-ip-acl=$acl' >/dev/null"; then
+    print_ok "Added:$added"
+  else
+    print_error "The tablet's PulseAudio didn't take the new list: its network output may be down until its boot script is restarted (a full run of android.sh does that)."
+    exit 1
+  fi
 }
 
 # A full run in three parts: choose_setup asks everything, then apply_audio and
@@ -1204,14 +1221,15 @@ setup_termux_adb() {
 # The tablet's sound: PulseAudio for the player and for the PCs, squeezelite.
 apply_audio() {
   local pa_conf="$TERMUX_PREFIX/etc/pulse/default.pa.d/50-reinstall.pa" pkgs=(pulseaudio)
+  local client_conf="$TERMUX_PREFIX/etc/pulse/client.conf.d/50-reinstall.conf"
   # ===========================================================================
   # STEP 7 — Tablet: PulseAudio config, boot script, (re)start
   # ===========================================================================
   print_header "Tablet Sound"
 
   # What was there goes first (two calls: see the [s] note below).
-  tablet_ssh 'pkill -f "boot/[s]tart-squeezelite"; pkill -x squeezelite; pkill -9 -x pulseaudio' || true
-  tablet_ssh "rm -f ~/.termux/boot/start-squeezelite $pa_conf"
+  tablet_ssh 'pkill -f "boot/[s]tart-squeezelite"; pkill -x squeezelite; '"$PULSE_KILL" || true
+  tablet_ssh "rm -f ~/.termux/boot/start-squeezelite $pa_conf $client_conf"
   if [ "$WANT_PLAYER" = false ] && [ "$WANT_AUDIO" = false ]; then
     print_info "Neither a music player nor network audio: nothing left running for sound"
     return 0
@@ -1260,6 +1278,18 @@ EOF
   fi
   [ -n "$EQ_NAME" ] && print_ok "Equalizer for $EQ_NAME on 'tablet'"
 
+  # Only the boot script starts the daemon. A client that finds none (pactl,
+  # squeezelite) otherwise starts its own, without --exit-idle-time=-1: the
+  # daemon that stopped answering on 2026-12-11 was one of those (its
+  # arguments: --start --log-target=syslog), and with one in place the
+  # watchdog never sees a dead daemon to replace by the right one.
+  tablet_ssh_in "mkdir -p $TERMUX_PREFIX/etc/pulse/client.conf.d && cat > $client_conf" <<EOF
+# Written by android.sh (reinstall) — rewritten at every run.
+# ~/.termux/boot/start-squeezelite starts PulseAudio, with its arguments, and
+# replaces it when it stops answering: no client is to start one of its own.
+autospawn = no
+EOF
+
   tablet_ssh_in 'mkdir -p ~/.termux/boot && cat > ~/.termux/boot/start-squeezelite && chmod 700 ~/.termux/boot/start-squeezelite' <<EOF
 #!$TERMUX_PREFIX/bin/sh
 # Written by android.sh (reinstall). Termux:Boot runs this once at boot. The
@@ -1278,13 +1308,24 @@ pulseaudio --start --exit-idle-time=-1
 
 # A PulseAudio that stopped answering takes the player and the network output
 # with it: replace it, and squeezelite with it (the loop below restarts it).
-# Each replacement is logged: that file is how the hang is counted afterwards.
+# The old one is found by its name in /proc: pkill -x misses a daemon started
+# under its full path. One line per outage in the log, written when the new
+# daemon answers — or once, when it doesn't: that file is how the hangs are
+# counted afterwards.
+stuck=
 while sleep 30; do
-    timeout 10 pactl info >/dev/null 2>&1 && continue
-    echo "\$(date '+%F %T') PulseAudio stopped answering: replaced" >> ~/audio-watchdog.log
-    pkill -9 -x pulseaudio
+    timeout 10 pactl info >/dev/null 2>&1 && { stuck=; continue; }
+    $PULSE_KILL
+    sleep 1
     pulseaudio --start --exit-idle-time=-1
     pkill -x squeezelite
+    if timeout 10 pactl info >/dev/null 2>&1; then
+        echo "\$(date '+%F %T') PulseAudio stopped answering: replaced" >> ~/audio-watchdog.log
+        stuck=
+    elif [ -z "\$stuck" ]; then
+        echo "\$(date '+%F %T') PulseAudio stopped answering and its replacement doesn't answer either: tried again every 30 s" >> ~/audio-watchdog.log
+        stuck=1
+    fi
 done &
 
 $(if [ "$WANT_PLAYER" = true ]; then cat <<PLAYER
@@ -1300,9 +1341,13 @@ EOF
 
   # [s]: keeps pkill -f from matching the shell that runs this very command —
   # hence two calls, the second one has the script's name on its command line.
-  tablet_ssh 'pkill -f "boot/[s]tart-squeezelite"; pkill -x squeezelite; pkill -9 -x pulseaudio; sleep 1' || true
+  tablet_ssh 'pkill -f "boot/[s]tart-squeezelite"; pkill -x squeezelite; '"$PULSE_KILL"'; sleep 1' || true
   tablet_ssh 'setsid nohup ~/.termux/boot/start-squeezelite >/dev/null 2>&1 &'
-  sleep 6
+  # No client starts a daemon any more: wait for the boot script's (a tablet
+  # can take longer than the 6 s this used to sleep).
+  sleep 3
+  tablet_ssh 'for i in $(seq 30); do timeout 5 pactl info >/dev/null 2>&1 && break; sleep 1; done' || true
+  sleep 2
   if ! tablet_ssh 'timeout 10 pactl list short sinks | grep -q "tablet.*aaudio"'; then
     print_error "PulseAudio didn't come up — check on the tablet: pactl list short sinks"
     exit 1

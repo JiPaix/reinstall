@@ -301,7 +301,8 @@ gotchas below. What was written but never run for real is listed in two skills: 
   a pulse-tunnel client of its own so the session's PipeWire is never restarted), only with
   network audio and asked. On the tablet it owns `~/.termux/boot/start-squeezelite` (also the
   boot script when there is no player: PulseAudio and its watchdog),
-  `$PREFIX/etc/pulse/default.pa.d/50-reinstall.pa`, `~/.termux/boot/20-tablet-server`,
+  `$PREFIX/etc/pulse/default.pa.d/50-reinstall.pa`,
+  `$PREFIX/etc/pulse/client.conf.d/50-reinstall.conf`, `~/.termux/boot/20-tablet-server`,
   `~/.local/bin/tablet-server{,-run}` and `~/.config/tablet-server/server.env` (its own
   answers, read back as the next run's defaults); `00-sshd` is created only when missing.
   **Android's low-memory killer can take Termux, foreground service and all** (2026-11-01:
@@ -348,16 +349,21 @@ gotchas below. What was written but never run for real is listed in two skills: 
   was on screen** (`dumpsys activity services com.raulshma.lenscast` →
   `allowWhileInUsePermissionInFgs`). At boot `BootCompletedReceiver` starts it from the
   background: the RTSP port answers, no frame ever comes out (`/snapshot` 404 "No frame
-  available"). So the keeper checks `/snapshot` every minute (from 90 s after start: the
-  dashboard's boot script goes first) and, two misses in a row, brings LensCast on screen,
+  available"). And with a dead encoder `/snapshot` goes on answering while RTSP accepts
+  PLAY and sends nothing. So every minute (from 90 s after start: the dashboard's boot
+  script goes first) the keeper asks `/snapshot`, then plays the stream for up to 6 s and
+  counts the video (`tablet/rtsp.go`), and, two misses in a row, brings LensCast on screen,
   restarts the stream there, picks the lens, gives the screen back (Home Assistant, else
   Home); then stream restarts from the background keep the camera until the process ends.
   Never while a Moonlight stream is up; after a recovery that didn't bring frames back (a
   lost camera HAL needs LensCast's process restarted) it waits 10 min, doubling to 2 h.
-  `GET /state` → `camera`: `ok`/`no_frames`/`app_down`/`recovering`/`failed`. The lens is
-  never saved (every app start opens the back one), so it is checked on every look. Only
-  `/snapshot` is a health check: the port answering and `/api/status` "Ready" prove
-  nothing. API: writes need `X-Requested-With` ("CSRF check failed"); the API token reads
+  `GET /state` → `camera`: `ok`/`no_frames`/`no_stream` (a picture, no video over
+  RTSP)/`app_down`/`recovering`/`failed`. The lens is never saved (every app start opens
+  the back one), so it is checked on every look. The port answering and `/api/status`
+  "Ready" prove nothing. A stream that can't be played at all (login refused, LensCast's
+  four RTSP clients taken, dropped after PLAY) is logged and the last play's verdict
+  stands: still a miss after "no video" (until a recovery restarts the stream), healthy
+  otherwise. API: writes need `X-Requested-With` ("CSRF check failed"); the API token reads
   and starts/stops the stream but can't change settings nor the lens, which take a login
   cookie sent *without* the token; a fresh LensCast's API is open until `PUT
   /api/auth/config`; an empty `apiToken` in a `PUT /api/settings` keeps the stored one. The
@@ -424,7 +430,13 @@ gotchas below. What was written but never run for real is listed in two skills: 
   the stock OpenSL ES one, but **deadlocks the whole PulseAudio daemon when it suspends**
   (intermittent; the log ends on "Sink … idle for too long, suspending"). So the config
   unloads `module-suspend-on-idle` — keep that — and the boot script has a watchdog that
-  replaces a daemon that stops answering `pactl info` (logged in `~/audio-watchdog.log`).
+  replaces a daemon that stops answering `pactl info` (`~/audio-watchdog.log`: one line
+  per outage). **PulseAudio is found by its name in `/proc/*/comm` (`PULSE_KILL`,
+  `PULSE_RUNS`), never `pkill -x`/`pgrep -x`**: a daemon a client started (libpulse's
+  autospawn: `--start --log-target=syslog`) runs under its full path, which Termux's `-x`
+  doesn't match — the watchdog then kills nothing and cuts squeezelite every 30 s. Such a
+  daemon also lacks `--exit-idle-time=-1`, hence `autospawn = no` in `client.conf.d`:
+  only the boot script starts the daemon, and `pactl` fails on a dead one.
   Symptom: `pactl` hangs on the tablet, a PC's tunnel gets "connection failure: Timeout".
   Plugging or unplugging the jack hung it the same way (the module closes its stream
   from its own error callback when Android moves it), and the watchdog's restart

@@ -19,7 +19,8 @@ Two things were put in place by `android.sh`:
    the sink never suspends — this is the actual fix;
 2. the boot script `~/.termux/boot/start-squeezelite` has a watchdog: every 30 s, if
    `pactl info` doesn't answer within 10 s, it kills and restarts PulseAudio and squeezelite,
-   and appends a line to `~/audio-watchdog.log`.
+   and appends a line to `~/audio-watchdog.log` — one per outage: `… replaced` once the new
+   daemon answers, `… its replacement doesn't answer either` once when it doesn't.
 
 The fix was only observed for a couple of hours. The question to answer: **over days of
 normal use, did the daemon hang again?** No hang = fix confirmed. Hangs caught by the
@@ -36,23 +37,26 @@ answers on SSH port 8022 (`ssh -n -p 8022 <ip> '…'`). Everything below is read
    `IDLE` or `RUNNING`, never `SUSPENDED`.
 2. **Is the fix still in place?** `timeout 5 pactl list short modules | grep -c suspend-on-idle`
    must print `0`, and `cat $PREFIX/etc/pulse/default.pa.d/50-reinstall.pa` must contain
-   `unload-module module-suspend-on-idle`.
-3. **Did the watchdog fire?** `cat ~/audio-watchdog.log` — one dated line per replacement;
-   no file = it never fired. Check the watchdog can log at all:
-   `grep -c audio-watchdog.log ~/.termux/boot/start-squeezelite` must be ≥ 1. (That line was
-   added to the file on 2026-10-04 while the script was already running: a script instance
-   started before then doesn't log, see step 4.)
+   `unload-module module-suspend-on-idle`. `$PREFIX/etc/pulse/client.conf.d/50-reinstall.conf`
+   must say `autospawn = no`.
+3. **Did the watchdog fire?** `cat ~/audio-watchdog.log` — one dated line per outage;
+   no file = it never fired. A "replaced" line every 30 s is a boot script from before the
+   `/proc` lookup (`grep -c /proc ~/.termux/boot/start-squeezelite` prints 0): its
+   `pkill -x` missed the daemon, nothing was replaced, and the player was cut each time —
+   re-run `android.sh`.
 4. **Cross-check with process ages**, which works even without the log:
 
        uptime
-       ps -o etime=,args= -p "$(pgrep -x pulseaudio)"
+       ps -o etime=,args= -p "$(grep -lx pulseaudio /proc/[0-9]*/comm | cut -d/ -f3)"
        pgrep -af 'boot/[s]tart-squeezelite'      # then ps -o etime= -p <pid> on the oldest
 
    Run that `pgrep` as an ssh command of its own: on a command line that also contains the
    script's path, it lists the ssh shell itself.
 
    PulseAudio is started by the boot script, so normally it is as old as the script (give or
-   take a second). **PulseAudio clearly younger than the boot script = something restarted
+   take a second), with the arguments `--start --exit-idle-time=-1`. Arguments `--start
+   --log-target=syslog` under a full path = a daemon a client started (autospawn is on
+   again: step 2). **PulseAudio clearly younger than the boot script = something restarted
    it**: the watchdog, or a run of `android.sh` (a full run restarts both, so they stay the
    same age; `--rename` restarts only the script, making the script *younger* — harmless).
 5. Ask the user whether the tablet went silent or a PC lost the "tablet" output at any point,
@@ -64,7 +68,7 @@ answers on SSH port 8022 (`ssh -n -p 8022 <ip> '…'`). Everything below is read
 | --- | --- |
 | alive, no log, PulseAudio as old as the script, several days of use | fix holds — say so, with the uptime it is based on |
 | log lines / PulseAudio younger than the script | the daemon hung and was replaced: fix incomplete. Report dates and frequency |
-| `pactl` hangs right now | a hang in progress; the watchdog should clear it within ~40 s. If it doesn't, the watchdog isn't running (step 4 shows no script) |
+| `pactl` hangs or is refused right now, a `pulseaudio` process alive | a hang in progress; the watchdog should clear it within ~40 s. If it doesn't, the watchdog isn't running (step 4 shows no script) or predates the `/proc` lookup (step 3) |
 | `suspend-on-idle` loaded, or sink `SUSPENDED` | the config was lost or overwritten — re-run `android.sh` |
 
 Less than about two days of real use (music played and stopped many times — each stop used

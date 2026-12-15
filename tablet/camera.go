@@ -13,8 +13,10 @@ package main
 // stream restarts from the background (LensCast's own watchdog), until the app
 // process ends (reboot, low-memory kill).
 //
-// The health check is /snapshot: the RTSP port answering proves nothing, and
-// LensCast's /api/status says "Ready" with the camera gone.
+// The health check is two questions. /snapshot: is there a picture — the RTSP
+// port answering proves nothing, and LensCast's /api/status says "Ready" with
+// the camera gone. Then the stream itself, played for a few seconds (rtsp.go):
+// with a dead encoder /snapshot goes on answering while RTSP carries nothing.
 
 import (
 	"bytes"
@@ -52,6 +54,7 @@ const (
 const (
 	cameraOK         = "ok"         // frames come out
 	cameraNoFrames   = "no_frames"  // LensCast answers, no frame
+	cameraNoStream   = "no_stream"  // frames, but no video comes out over RTSP
 	cameraAppDown    = "app_down"   // LensCast doesn't answer
 	cameraRecovering = "recovering" // LensCast on screen, being restarted
 	cameraFailed     = "failed"     // a recovery didn't help: retried later; a reboot fixes it
@@ -60,6 +63,7 @@ const (
 // camera is what the keeper asks of LensCast, so tests can stand in for it.
 type camera interface {
 	frames() (bool, error) // false: no frame; error: LensCast doesn't answer
+	media() (int, error)   // RTP packets of video played over RTSP; error: couldn't be asked
 	restartStream() error  // stop then start the stream
 	lensOK(front bool) (bool, error)
 	selectLens(front bool) error
@@ -69,7 +73,9 @@ type camera interface {
 // for a recovery that holds the screen lock for ~20 s.
 type cameraState struct {
 	state   string
-	fails   int           // checks in a row without frames
+	fails   int           // checks in a row without frames, or without video
+	unasked string        // why the stream couldn't be played, when it couldn't
+	noVideo bool          // the last time it was played, no video came
 	next    time.Time     // no recovery before then
 	backoff time.Duration // the wait after the last failed recovery
 }
@@ -112,11 +118,54 @@ func (s *server) keepCamera() {
 	}
 }
 
-// checkCamera is one look at the camera, and a recovery when two looks in a
-// row (a minute apart) got no frame.
-func (s *server) checkCamera() {
+// cameraHealth is one look: a still, then the stream. A stream that couldn't
+// be played at all (the login refused, four clients already on it) is logged
+// when that changes and is no new verdict: what the last play said stands —
+// still a miss after "no video" (a dead encoder with Home Assistant's retries
+// on every place must not wait for one to free), healthy otherwise.
+func (s *server) cameraHealth() string {
 	ok, err := s.lc.frames()
-	if ok {
+	if err != nil || !ok {
+		// Another failure now: what the stream did before says nothing of
+		// the one the recovery will start.
+		s.camMu.Lock()
+		s.cam.noVideo = false
+		s.camMu.Unlock()
+		if err != nil {
+			return cameraAppDown
+		}
+		return cameraNoFrames
+	}
+	n, err := s.lc.media()
+	why := ""
+	if err != nil {
+		why = err.Error()
+	}
+	s.camMu.Lock()
+	changed := s.cam.unasked != why
+	s.cam.unasked = why
+	if err == nil {
+		s.cam.noVideo = n < rtspEnough
+	}
+	noVideo := s.cam.noVideo
+	s.camMu.Unlock()
+	switch {
+	case changed && why != "":
+		log.Printf("camera: the RTSP stream can't be checked: %s", why)
+	case changed:
+		log.Printf("camera: the RTSP stream can be checked again")
+	}
+	if noVideo {
+		return cameraNoStream
+	}
+	return cameraOK
+}
+
+// checkCamera is one look at the camera, and a recovery when two looks in a
+// row (a minute apart) got no frame, or no video.
+func (s *server) checkCamera() {
+	health := s.cameraHealth()
+	if health == cameraOK {
 		s.camMu.Lock()
 		s.cam.fails, s.cam.backoff, s.cam.next = 0, 0, time.Time{}
 		s.camMu.Unlock()
@@ -130,10 +179,8 @@ func (s *server) checkCamera() {
 		}
 		return
 	}
-	if err != nil {
-		s.setCamera(cameraAppDown)
-	} else if s.cameraStatus() != cameraFailed {
-		s.setCamera(cameraNoFrames)
+	if health == cameraAppDown || s.cameraStatus() != cameraFailed {
+		s.setCamera(health)
 	}
 	s.camMu.Lock()
 	s.cam.fails++
@@ -144,15 +191,47 @@ func (s *server) checkCamera() {
 	}
 }
 
-// recoverCamera restarts LensCast's stream with the app on screen, then gives
-// the screen back. It holds the screen lock: orders wait meanwhile.
+// recoverCamera restarts LensCast's stream with the app on screen, gives the
+// screen back, then looks for the proof: a picture and video with LensCast in
+// the background.
 func (s *server) recoverCamera() {
+	if !s.restartOnScreen() {
+		return
+	}
+	// The stream that had no video is gone: a new one that can't be played
+	// (see cameraHealth) is judged on its picture.
+	s.camMu.Lock()
+	s.cam.noVideo = false
+	s.camMu.Unlock()
+	// LensCast's RTSP server may still be coming back: a few looks, not one.
+	s.pause(5 * time.Second)
+	ok := s.waitUntil(10*time.Second, func() bool { return s.cameraHealth() == cameraOK })
+	s.camMu.Lock()
+	if ok {
+		s.cam.fails, s.cam.backoff, s.cam.next = 0, 0, time.Time{}
+	} else {
+		s.cam.backoff = min(max(2*s.cam.backoff, cameraRetryMin), cameraRetryMax)
+		s.cam.next = s.now().Add(s.cam.backoff)
+	}
+	backoff := s.cam.backoff
+	s.camMu.Unlock()
+	if ok {
+		s.setCamera(cameraOK)
+	} else {
+		s.setCamera(cameraFailed)
+		log.Printf("camera: still no picture, next try in %s", backoff)
+	}
+}
+
+// restartOnScreen is the part of a recovery that takes the screen, and holds
+// its lock: orders wait meanwhile. False when a Moonlight stream is up.
+func (s *server) restartOnScreen() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if got := s.display(); got == displayMoonlight {
 		log.Printf("camera: a stream is on screen, the recovery waits")
-		return
+		return false
 	}
 	s.setCamera(cameraRecovering)
 	s.sys.start("-n", lenscastActivity)
@@ -184,25 +263,7 @@ func (s *server) recoverCamera() {
 		s.sys.start("-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
 		s.last = displayOther
 	}
-
-	// The proof: frames with LensCast in the background.
-	s.pause(5 * time.Second)
-	ok, _ := s.lc.frames()
-	s.camMu.Lock()
-	if ok {
-		s.cam.fails, s.cam.backoff, s.cam.next = 0, 0, time.Time{}
-	} else {
-		s.cam.backoff = min(max(2*s.cam.backoff, cameraRetryMin), cameraRetryMax)
-		s.cam.next = s.now().Add(s.cam.backoff)
-	}
-	backoff := s.cam.backoff
-	s.camMu.Unlock()
-	if ok {
-		s.setCamera(cameraOK)
-	} else {
-		s.setCamera(cameraFailed)
-		log.Printf("camera: still no frame, next try in %s", backoff)
-	}
+	return true
 }
 
 // waitUntil polls cond every second until it holds or the time is up.
@@ -226,6 +287,8 @@ func (s *server) waitUntil(timeout time.Duration, cond func() bool) bool {
 type lenscast struct {
 	base, user, password, token string
 	client                      *http.Client
+	rtsp                        string        // host:port of its RTSP server
+	listen                      time.Duration // how long media() waits for video
 }
 
 func lenscastFromEnv() *lenscast {
@@ -235,6 +298,8 @@ func lenscastFromEnv() *lenscast {
 		password: os.Getenv("LENSCAST_PASSWORD"),
 		token:    os.Getenv("LENSCAST_API_TOKEN"),
 		client:   &http.Client{Timeout: 10 * time.Second},
+		rtsp:     lenscastRTSP,
+		listen:   rtspListen,
 	}
 	if l.token == "" {
 		return nil
@@ -273,6 +338,10 @@ func (l *lenscast) frames() (bool, error) {
 	defer resp.Body.Close()
 	io.Copy(io.Discard, resp.Body)
 	return resp.StatusCode == http.StatusOK && strings.HasPrefix(resp.Header.Get("Content-Type"), "image/"), nil
+}
+
+func (l *lenscast) media() (int, error) {
+	return rtspMedia(l.rtsp, l.user, l.password, l.listen)
 }
 
 func (l *lenscast) post(path string) error {
