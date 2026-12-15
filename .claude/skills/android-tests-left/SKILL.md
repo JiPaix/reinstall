@@ -161,7 +161,6 @@ Both real runs of 2026-10-12 had all four components on. Never run for real:
 - `--this-pc`, `--add-pc` and `--pc-only` past their first prompt since the rewrite
   (`--this-pc` was only taken to "Reconfigure / Stop");
 - the Moonlight prompts on a PC that isn't the Sunshine host (ids asked by hand);
-- a run without `--local` (needs a Release that has `tablet-server`);
 - a run over SSH alone, adb gone: the Android settings step must be skipped, and the
   server must still be (re)installed;
 - "Set up another tablet?" answered yes with a real second tablet.
@@ -209,9 +208,7 @@ again 11 s later, and two players with one MAC flooded Music Assistant. Harmless
 `e4218bb` (both loops refuse a second instance); such a boot still logs a "was down:
 restarted" line in `~/keepalive.log`. Not yet seen:
 - an *unforced* run after a kill, i.e. the whole outage with nobody stepping in
-  (`~/keepalive.log` against `dumpsys activity exit-info com.termux`);
-- the new `com.termux.api` allowlist line and the dumpsys check, in a full run of
-  `android.sh`.
+  (`~/keepalive.log` against `dumpsys activity exit-info com.termux`).
 
 ## Half done — Wireless debugging at boot (adbwifi, 2026-11-15)
 
@@ -234,8 +231,7 @@ then a reboot: Wireless debugging at +66 s, `adb: moved to port 5555` at +2:17, 
 connected on 5555. `setup_termux_adb` pulled out of the script: passes on an allowed key.
 
 Not yet seen:
-- a full `android.sh` run going through STEP 4 with it, and `setup_termux_adb` on a key
-  not yet allowed (the wait and the 30-s reconnects);
+- `setup_termux_adb` on a key not yet allowed (the wait and the 30-s reconnects);
 - a tablet on a network never "always allowed": `install_adbwifi` should warn after 20 s;
   what Android shows meanwhile (a dialog at each retry of the boot job?) is unknown;
 - a Wi-Fi drop and reconnect without a reboot (the 15-min job should catch it).
@@ -266,35 +262,26 @@ Tested on the kitchen tablet, 2026-11-15:
 Not yet seen:
 - a fresh LensCast (open API) through `apply_camera`, i.e. a new tablet or cleared data,
   and the F-Droid install at STEP 4 (`fdroid_install` already handles its per-CPU builds);
-- a full `android.sh` run with the component, from the Release;
 - the back camera (`CAMERA_FACING=back`), and a tablet without HA (the screen goes Home);
 - a lost camera HAL (`failed`, retries 10 min → 2 h). Termux's own adb client (shell
   rights since the port 5555 work) could now force-stop LensCast: not done yet.
-- the kitchen tablet's `server.env` still has the `LENSCAST_*` lines added by hand for the
-  live test, and its `tablet-server-run` predates sourcing `~/.config/lenscast/credentials`:
-  a full run of `android.sh` rewrites both.
 
-## To do — the sound watchdog and the RTSP check, on a real tablet
+## Half done — the sound watchdog and the RTSP check (2026-12-15)
 
-Both only ran on the PC: the generated boot script in a sandbox (a fake daemon started by
-its full path, killed through `/proc`), `tablet/rtsp.go` against a fake RTSP server
-written from LensCast's v0.2.6 source — not against the LensCast the tablet runs.
+Run for real on the kitchen tablet with v1.24.0 (full run from the Release, all five
+components, adb connected, then a reboot): the RTSP check plays LensCast 0.1.8's stream
+(`camera: ok`, no `can't be checked` line); with the daemon killed, `pactl` fails at once
+and the watchdog starts a new one, with `--exit-idle-time=-1`, in 14 s; a daemon frozen
+with `kill -STOP` is replaced in 21 s; one "replaced" line each time, the player back;
+after the reboot the daemon is the boot script's and the camera is `ok` at +4 min.
 
-After a full run from a Release that has them (or `--local`):
-- `tablet-server.log` has no `camera: the RTSP stream can't be checked` line and `GET
-  /state` says `camera: ok`: the login (Digest or Basic) and the SETUP URL fit the
-  installed LensCast. A `can't be checked: … RTSP 401`/`461`/`404` line means its RTSP
-  dialect differs: fix `rtsp.go`, the keeper meanwhile judges on `/snapshot` alone;
-- Home Assistant's own view of the camera doesn't stutter once a minute (each check's PLAY
-  forces a keyframe);
-- `no_stream`, for real: with Home Assistant not showing the camera, `PUT /api/settings`
+Not yet seen:
+- `no_stream` for real: with Home Assistant not showing the camera, `PUT /api/settings`
   with `rtspEnabled: false` (the login cookie) → port 8554 refused → `no_stream` twice,
   then a recovery that can't help → `failed`; put the setting back → `ok` at the next look;
-- autospawn off (cuts the music for ~40 s: ask first): `kill -9` the daemon found through
-  `/proc`, then `timeout 10 pactl info` must fail at once instead of starting one; within
-  ~40 s the watchdog starts a daemon with `--exit-idle-time=-1` and logs one "replaced";
-- a hung daemon (same warning): `kill -STOP` it → `pactl` times out → the watchdog kills
-  it, one "replaced" line, the player back in Music Assistant.
+- a dead encoder, which nobody can order: whether the recovery's stream restart revives it;
+- a newer LensCast (F-Droid updates it): a `can't be checked: … RTSP 401`/`461`/`404` line
+  in `tablet-server.log` means its RTSP dialect changed — fix `tablet/rtsp.go`.
 
 ## Half done — Dolby off (checked at the reboot of 2026-11-01)
 

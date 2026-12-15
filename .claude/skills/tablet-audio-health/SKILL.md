@@ -99,3 +99,13 @@ the watchdog over that week. That night `android.sh` then reconfigured the table
 times (PulseAudio and the boot script restarted each time) and the tablet was rebooted at
 03:15: process ages restart from there, and a tablet without a music player now runs the
 same boot script (PulseAudio and the watchdog only).
+
+## Checkpoint (2026-12-15)
+
+From 2026-12-11 20:34 to 12-15 a daemon a client had started stopped answering and the
+watchdog of the time, blind to it (`pkill -x`), logged a "replaced" line every 30 s without
+replacing anything: `~/audio-watchdog.log` holds ~31 000 such lines up to 2026-12-15
+07:05, which count for nothing. Why that daemon stopped answering is not known. Since the
+run of v1.24.0 and the reboot of 08:33 that day the `/proc` lookup and `autospawn = no` are
+in place; the two lines of 08:32:19 and 08:33:00 are tests (daemon killed, then frozen).
+Any line after that is a real outage.
