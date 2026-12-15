@@ -32,17 +32,15 @@ restart sunshine` on the PC: Home Assistant back in front 7 s later, unasked).
 A tablet reboot with tablet-server (2026-10-12, `adb reboot`): SSH back after 106 s, then
 without a hand the player, PulseAudio and its TCP port, tablet-server (permissions still
 granted, battery protection still on), the dashboard in front ~2 min 20 after the reboot,
-this PC's output reconnected; both orders worked afterwards. adb was lost, as expected.
+this PC's output reconnected; both orders worked afterwards.
 
 ## Rules while testing
 
 - Find the tablet's address in `~/.config/tablet-sink/*.conf`; Termux answers on SSH 8022,
-  tablet-server on 7923 (from an allowed address). adb has been off on the Lenovo since its
-  reboot of 2026-10-12: what needs it (first install, Android settings, a reboot by command)
-  waits for Wireless debugging to be switched on by hand.
+  tablet-server on 7923 (from an allowed address), adb on 5555 (back by itself ~3 min
+  after a reboot).
 - Ask before anything the user would hear or lose: restarting the player while music
-  plays, test tones, a PipeWire restart (drops Bluetooth), a tablet reboot (adb is lost
-  until Wireless debugging is switched on again by hand).
+  plays, test tones, a PipeWire restart (drops Bluetooth), a tablet reboot.
 - The allowed-IPs prompt is the user's to answer. To exercise it yourself, re-type the
   current list (shown by the "Existing Install" screen) or add `127.0.0.2`, then restore.
 - Never start an interactive installer or wizard with stdin closed or short of answers
@@ -50,20 +48,23 @@ this PC's output reconnected; both orders worked afterwards. adb was lost, as ex
   write. That is how `soundbar-setup` once rewrote the real audio config during a test.
   To stop a run early, feed the explicit "Stop" answer, or test a copy with an `exit`
   inserted before the first write.
-- To answer prompts from a pipe: `printf 'a\nb\n' | ./android.sh --full --local`
-  (`--local` builds tablet-server from the checkout; without it the Release must have it).
+- To answer prompts from a pipe: `printf 'a\nb\n' | ./android.sh --full` (`--local`
+  builds tablet-server, the equalizer and adbwifi from the checkout instead of the Release).
   Without an option the script opens on a menu (1 install or reconfigure, 2 rename the
   player, 3 use a tablet as output of this PC, 4 rename that output, 0 quit).
   Order for a full run: Enter (prerequisites screen), tablet IP, reconfigure/stop (only if
   something is installed), components (Enter = what is there), tablet name, then per
-  component — music server and MAC; network audio's allowed IPs; the dashboard (not asked
-  with `HA_PAGE=…` set); Enter at the Moonlight pairing prompt (first time only) — then
+  component — music server and MAC; network audio's allowed IPs, then the speakers'
+  equalizer (0 = none); the dashboard (not asked with `HA_PAGE=…` set); Enter at the
+  Moonlight pairing prompt (first time only); the camera's lens (1 = front) — then
   tablet-server's allowed IPs, and "output of this PC?" (Enter = yes). The latency
   measurement asks nothing (silent, a few minutes; `TUNNEL_LATENCY_MS=<ms>` skips it).
   Last prompt of every run: "Set up another tablet?" — `n`, or end of input, quits.
-  The two real runs of 2026-10-12 on the Lenovo used:
-  `printf '\n\n1\n\n\n\n\n<audio IPs>\n\n<server IPs>\n\nn\n' | HA_PAGE=… ./android.sh --full --local`
-  (one `\n` less on a re-run: no pairing prompt).
+  The re-run of 2026-12-15 on the Lenovo (five components, every answer typed out) used:
+  `printf '\n<tablet IP>\n1\n1 2 3 4 5\n<name>\n<music server>\n<MAC>\n<audio IPs>\n0\n1\n<server IPs>\n\nn\n' | HA_PAGE=… TUNNEL_LATENCY_MS=20 ./android.sh --full`
+  (one Enter more before the camera's lens on a first run: the pairing prompt). To check
+  the answers first, run a copy of the script with an `exit` after `choose_setup`: its
+  summary must show the installed configuration back.
 
 ## 1. First install on a fresh tablet
 
@@ -79,9 +80,8 @@ the typed bootstrap (script pushed to `/sdcard/Download`,
 Termux:Boot being opened once; the debloat list on another model (none unless a
 `debloat_list` case is added); a real "unauthorized" wait.
 
-Steps: follow the script's "Before You Start" screen with the user, run `./android.sh --full`
-(`--local` as long as no Release has `tablet-server`), watch the tablet's screen during
-"Installing Termux".
+Steps: follow the script's "Before You Start" screen with the user, run `./android.sh
+--full`, watch the tablet's screen during "Installing Termux".
 
 Likely trouble spots: the fixed `sleep 20` before typing (Termux's first start may take
 longer — then the typed line lands nowhere; the script prints the command to type by hand);
@@ -148,9 +148,9 @@ Separate skills: `tablet-latency` (sweep, plays tones, needs the user's ears) an
 On 2026-10-04 the tunnel's journal showed a few underflows at the default 40 ms with no
 test running; if the user hears crackles when playing from a PC, run the sweep.
 
-## 5. What the component-based run hasn't done yet
+## 6. What the component-based run hasn't done yet
 
-Both real runs of 2026-10-12 had all four components on. Never run for real:
+Every real run so far had all its components on. Never run for real:
 
 - a tablet without the music player (the boot script must keep PulseAudio and its watchdog
   alive, `wait`ing), without network audio (no TCP line in `50-reinstall.pa`, no output
@@ -239,11 +239,8 @@ Not yet seen:
 ## Half done — the camera component (LensCast, 2026-11-15)
 
 Component 5 of `android.sh` (`apply_camera`) and tablet-server's keeper
-(`tablet/camera.go`); CLAUDE.md ("The camera") says how it works and why. History: the
-kitchen tablet's RTSP was down 2026-11-11 22:33 → 11-14 22:03 (no keeper then); after a
-reboot the stream had no frames until LensCast was brought on screen (the service started
-from the background has no camera); `cmd appops set --uid … CAMERA allow` exits 0 and
-changes nothing on Android 13.
+(`tablet/camera.go`); CLAUDE.md ("The camera") says how it works and why. `cmd appops set
+--uid … CAMERA allow` exits 0 and changes nothing on Android 13.
 
 Tested on the kitchen tablet, 2026-11-15:
 - the keeper, live (built from the checkout, `camera` added to `server.env` by hand):
@@ -290,19 +287,11 @@ the levelling is gone. But a `com.dolby.daxservice` process is still started at 
 (`*PERS*` in `dumpsys activity processes`, both packages listed by `pm list packages -d`):
 Android starts a persistent system app even disabled. Harmless as far as seen; to watch if
 the DAP effect ever comes back. Read dumps into a file first (never `| grep -m`/`| head`:
-cutting `dumpsys media.camera` short killed the camera HAL once).
-
-What was asked before the reboot:
-`sound_effect_apps` (2026-10-21) disables Lenovo's `com.dolby.daxservice` and
-`com.dolby.daxappui2`. Done by hand on the kitchen tablet that evening (`pm list packages
--d` lists both), but daxservice is a persistent app: `disable-user` and `force-stop` leave
-its process (and the DAP effect it made on session 0, switched off from its screen
-beforehand) up until the tablet reboots. After the next reboot, check: no
-`com.dolby.daxservice` process (`pidof`), `dumpsys media.audio_flinger | grep -c "name:
-DAP$"` → 0, and audio still plays. The "Music Listener" effects (Dolby's, from
-`/vendor/etc/audio_effects.xml`, on every music stream) can't be removed without root:
-they report streams to DAP and should do nothing without it — not checked by ear. A
-reboot drops `adb tcpip`: Wireless debugging by hand afterwards.
+cutting `dumpsys media.camera` short killed the camera HAL once). The two packages were
+disabled by hand on the kitchen tablet (2026-10-21), never by `sound_effect_apps` in a run.
+The "Music Listener" effects (Dolby's, from `/vendor/etc/audio_effects.xml`, on every
+music stream) can't be removed without root: they report streams to DAP and should do
+nothing without it — not checked by ear.
 
 ## To do — dropouts that remain on the PC link at every latency
 
