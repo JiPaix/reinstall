@@ -22,7 +22,7 @@ Two things were put in place by `android.sh`:
    and appends a line to `~/audio-watchdog.log` — one per outage: `… replaced` once the new
    daemon answers, `… its replacement doesn't answer either` once when it doesn't.
 
-The fix was only observed for a couple of hours. The question to answer: **over days of
+The question to answer, from the last checkpoint below on: **over days of
 normal use, did the daemon hang again?** No hang = fix confirmed. Hangs caught by the
 watchdog = the fix is incomplete but the tablet recovers. A hang nobody caught = worst case.
 
