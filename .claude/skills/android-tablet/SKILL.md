@@ -54,6 +54,10 @@ description: The design and the traps of android.sh and of an Android tablet it 
   `pkill -x` compares with the command as typed, so the server is started by its bare name;
   a boot script must return (the server's loop is a script of its own, started with
   `setsid`); Termux can't wake the screen, stop another app or read `/sys` power files.
+  To put a new `tablet-server` alone on a tablet: build it as `apply_server` does, `cat >`
+  it beside the old one over SSH, `mv` it over, `pkill -x tablet-server` — the run loop
+  starts it within 5 s and the log goes on. Only while `/state` says `camera: ok`: killed
+  while `recovering`, the server leaves LensCast in front and nothing gives the screen back.
 - **The camera** is LensCast (`com.raulshma.lenscast`, F-Droid, installed over adb with
   CAMERA and POST_NOTIFICATIONS, no mic), RTSP on 8554, set up through its API on 8080 by
   `apply_camera`, and kept streaming by tablet-server (`tablet/camera.go`). **Android gives
@@ -71,9 +75,9 @@ description: The design and the traps of android.sh and of an Android tablet it 
   the dashboard is in front, or LensCast itself (`screenBusy`): any other app, the home
   screen included, is someone using the tablet, and the recovery would end on the
   dashboard, not on that app. Under another app the camera stays down — after a reboot
-  too — until the dashboard is back; the log says why once. A screen that can't be read
-  holds it back for ten looks only. After a recovery that didn't bring frames back (a
-  lost camera HAL needs LensCast's process restarted) it waits 10 min, doubling to 2 h.
+  too — until the dashboard is back; the log says why once, not at every look. After a
+  recovery that didn't bring frames back (a lost camera HAL needs LensCast's process
+  restarted) it waits 10 min, doubling to 2 h.
   `GET /state` → `camera`: `ok`/`no_frames`/`no_stream` (a picture, no video over
   RTSP)/`app_down`/`recovering`/`failed`. `~/tablet-server.log` is stamped in UTC (Go
   finds no time zone in Termux), the shell scripts' logs in local time. The lens is never saved (every app start opens

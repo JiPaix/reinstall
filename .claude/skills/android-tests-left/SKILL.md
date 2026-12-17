@@ -282,6 +282,10 @@ Not yet seen:
   with `rtspEnabled: false` (the login cookie) → port 8554 refused → `no_stream` twice,
   then a recovery that can't help → `failed`; put the setting back → `ok` at the next look;
 - a dead encoder, which nobody can order: whether the recovery's stream restart revives it;
+- the camera under a Moonlight stream: on 2026-12-15 it read `no_stream` 30 s after the
+  stream came up and at every look of its 45 min, then `ok` at the recovery that followed
+  its end. Once only: at the next stream, watch `camera` in `/state`, and whether it comes
+  back by itself when the stream ends (hold the recovery off by leaving another app in front);
 - a newer LensCast (F-Droid updates it): a `can't be checked: … RTSP 401`/`461`/`404` line
   in `tablet-server.log` means its RTSP dialect changed — fix `tablet/rtsp.go`.
 
