@@ -177,7 +177,7 @@ description: The design and the traps of android.sh and of an Android tablet it 
   daemon up without `tablet` (seen 2026-10-21): squeezelite exits, the player is gone. Controls can't be changed on a loaded sink without D-Bus: to try a
   curve live, load a second EQ sink on top of `tablet` and `pactl move-sink-input` the
   stream (no cut), then unload the first.
-- The PC output's `priority.session` is `audio.sh`'s to write (`CLAUDE.md`, Audio):
+- The PC output's `priority.session` is `audio.sh`'s to write (the `audio` skill):
   `android.sh` writes none (none = ranks last) and keeps the line `audio.sh` put there. The
   tunnel's remote sink goes in the module args (`target.object = "tablet"`); in
   `stream.props` it is ignored and the stream lands on the tablet's default sink.
