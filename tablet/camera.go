@@ -13,6 +13,10 @@ package main
 // stream restarts from the background (LensCast's own watchdog), until the app
 // process ends (reboot, low-memory kill).
 //
+// It takes the screen from nobody: on a tablet that shows Home Assistant, only
+// while the dashboard is in front (screenBusy). Under any other app the camera
+// stays down until the dashboard is back.
+//
 // The health check is two questions. /snapshot: is there a picture — the RTSP
 // port answering proves nothing, and LensCast's /api/status says "Ready" with
 // the camera gone. Then the stream itself, played for a few seconds (rtsp.go):
@@ -48,6 +52,9 @@ const (
 	// before the next try: each one shows LensCast on screen for ~20 s.
 	cameraRetryMin = 10 * time.Minute
 	cameraRetryMax = 2 * time.Hour
+	// A screen that can't be read holds a recovery back for this many looks
+	// (a minute apart), then no more: see restartOnScreen.
+	cameraBlindLooks = 10
 )
 
 // What GET /state reports under "camera".
@@ -78,6 +85,8 @@ type cameraState struct {
 	noVideo bool          // the last time it was played, no video came
 	next    time.Time     // no recovery before then
 	backoff time.Duration // the wait after the last failed recovery
+	waiting string        // why a due recovery is held back (screenBusy), "" when none is
+	blind   int           // due recoveries in a row that found the screen unreadable
 }
 
 func (s *server) cameraStatus() string {
@@ -167,7 +176,7 @@ func (s *server) checkCamera() {
 	health := s.cameraHealth()
 	if health == cameraOK {
 		s.camMu.Lock()
-		s.cam.fails, s.cam.backoff, s.cam.next = 0, 0, time.Time{}
+		s.cam.fails, s.cam.backoff, s.cam.next, s.cam.waiting = 0, 0, time.Time{}, ""
 		s.camMu.Unlock()
 		s.setCamera(cameraOK)
 		// Streaming, but maybe on the other lens (LensCast restarted by itself).
@@ -223,14 +232,63 @@ func (s *server) recoverCamera() {
 	}
 }
 
+// Why a recovery is held back (screenBusy).
+const (
+	busyStream = "a stream is on screen"
+	busyApp    = "another app is on screen"
+	busyUnread = "the screen can't be read"
+)
+
+// screenBusy says why a recovery must not take the screen now, "" when it may.
+// A Moonlight stream is never cut. And on a tablet that shows Home Assistant,
+// any other app in front is someone using the tablet (a guest, for weeks): a
+// recovery would put LensCast over it for ~20 s, then hand the screen to Home
+// Assistant, not back to that app. So it runs from the dashboard only — or
+// from LensCast itself, left in front by a recovery whose way back didn't
+// take. Without Home Assistant there is no screen to tell apart from an app in
+// use: anything but a stream will do.
+func (s *server) screenBusy() string {
+	activity, focus, err := s.sys.front()
+	got := displayUnknown
+	if err == nil {
+		got = displayOf(activity, focus, s.cfg.HAPackage)
+	}
+	switch {
+	case got == displayMoonlight:
+		return busyStream
+	case !s.cfg.has(displayHA) || s.cfg.HAPackage == "":
+		return ""
+	case got == displayHA || strings.HasPrefix(activity, lenscastPackage+"/"):
+		return ""
+	case got == displayUnknown:
+		return busyUnread
+	}
+	return busyApp
+}
+
 // restartOnScreen is the part of a recovery that takes the screen, and holds
-// its lock: orders wait meanwhile. False when a Moonlight stream is up.
+// its lock: orders wait meanwhile. False when the screen isn't free: the next
+// look asks again, and the log says so once per reason, not every minute.
 func (s *server) restartOnScreen() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if got := s.display(); got == displayMoonlight {
-		log.Printf("camera: a stream is on screen, the recovery waits")
+	why := s.screenBusy()
+	s.camMu.Lock()
+	if why != busyUnread {
+		s.cam.blind = 0
+	} else if s.cam.blind++; s.cam.blind > cameraBlindLooks {
+		// Not a dumpsys that failed once: Termux lacks the permissions, and
+		// the camera isn't left down for that.
+		why = ""
+	}
+	changed := s.cam.waiting != why
+	s.cam.waiting = why
+	s.camMu.Unlock()
+	if why != "" {
+		if changed {
+			log.Printf("camera: %s, the recovery waits", why)
+		}
 		return false
 	}
 	s.setCamera(cameraRecovering)
@@ -255,7 +313,8 @@ func (s *server) restartOnScreen() bool {
 		log.Printf("camera: lens: %v", err)
 	}
 
-	// The screen goes back to Home Assistant, or to the home screen.
+	// The screen goes back where it was taken: Home Assistant, or without it
+	// the home screen.
 	if s.cfg.has(displayHA) {
 		s.showHA()
 		s.last = s.waitFor(displayHA, 6*time.Second)

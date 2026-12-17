@@ -260,7 +260,7 @@ func (s *server) waitFor(want string, timeout time.Duration) string {
 		if got == want || got == displayUnknown || !s.now().Before(deadline) {
 			return got
 		}
-		time.Sleep(500 * time.Millisecond)
+		s.pause(500 * time.Millisecond)
 	}
 }
 

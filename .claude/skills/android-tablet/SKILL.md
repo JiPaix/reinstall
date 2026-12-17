@@ -67,10 +67,16 @@ description: The design and the traps of android.sh and of an Android tablet it 
   counts the video (`tablet/rtsp.go`), and, two misses in a row, brings LensCast on screen,
   restarts the stream there, picks the lens, gives the screen back (Home Assistant, else
   Home); then stream restarts from the background keep the camera until the process ends.
-  Never while a Moonlight stream is up; after a recovery that didn't bring frames back (a
+  Never while a Moonlight stream is up, and on a tablet with Home Assistant only while
+  the dashboard is in front, or LensCast itself (`screenBusy`): any other app, the home
+  screen included, is someone using the tablet, and the recovery would end on the
+  dashboard, not on that app. Under another app the camera stays down — after a reboot
+  too — until the dashboard is back; the log says why once. A screen that can't be read
+  holds it back for ten looks only. After a recovery that didn't bring frames back (a
   lost camera HAL needs LensCast's process restarted) it waits 10 min, doubling to 2 h.
   `GET /state` → `camera`: `ok`/`no_frames`/`no_stream` (a picture, no video over
-  RTSP)/`app_down`/`recovering`/`failed`. The lens is never saved (every app start opens
+  RTSP)/`app_down`/`recovering`/`failed`. `~/tablet-server.log` is stamped in UTC (Go
+  finds no time zone in Termux), the shell scripts' logs in local time. The lens is never saved (every app start opens
   the back one), so it is checked on every look. The port answering and `/api/status`
   "Ready" prove nothing. A stream that can't be played at all (login refused, LensCast's
   four RTSP clients taken, dropped after PLAY) is logged and the last play's verdict

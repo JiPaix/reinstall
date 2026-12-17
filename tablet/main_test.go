@@ -25,6 +25,10 @@ const (
 	dumpLensCast = `    topResumedActivity=ActivityRecord{5e1c2aa u0 com.raulshma.lenscast/.MainActivity} t586}
   mCurrentFocus=Window{7a1b2c3 u0 com.raulshma.lenscast/com.raulshma.lenscast.MainActivity}
 `
+	// Any other app, written in the same shape (not read off the tablet).
+	dumpGuestApp = `    topResumedActivity=ActivityRecord{2c41d07 u0 org.videolan.vlc/.gui.video.VideoPlayerActivity} t601}
+  mCurrentFocus=Window{b82e5d1 u0 org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity}
+`
 	dumpPCList = `    topResumedActivity=ActivityRecord{77b1a90 u0 com.limelight/.PcView} t152}
   mCurrentFocus=Window{12ab34c u0 com.limelight/com.limelight.PcView}
 `

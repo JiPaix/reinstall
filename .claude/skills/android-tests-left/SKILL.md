@@ -260,6 +260,11 @@ Not yet seen:
 - a fresh LensCast (open API) through `apply_camera`, i.e. a new tablet or cleared data,
   and the F-Droid install at STEP 4 (`fdroid_install` already handles its per-CPU builds);
 - the back camera (`CAMERA_FACING=back`), and a tablet without HA (the screen goes Home);
+- the recovery held back under another app (`screenBusy`; `go test` only): an outage with
+  any app but the dashboard in front → one `another app is on screen, the recovery waits`
+  line and nothing on screen, then `recovering` within a minute of the dashboard's return;
+  and what the screen reads as when it is off (the kitchen tablet never sleeps on its
+  charger): `other`, i.e. no recovery, is the guess;
 - a lost camera HAL (`failed`, retries 10 min → 2 h). Termux's own adb client (shell
   rights since the port 5555 work) could now force-stop LensCast: not done yet.
 

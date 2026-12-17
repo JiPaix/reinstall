@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -267,6 +270,147 @@ func TestCameraWaitsForStream(t *testing.T) {
 	s.checkCamera()
 	if count(f.started, lenscastActivity) != 0 || f.dump != dumpStream {
 		t.Errorf("the stream was interrupted: %v", f.started)
+	}
+}
+
+// Another app in front (the tablet lent to a guest, 2026-12-17): nothing comes
+// over it, for as long as it stays, and the log says so once. The recovery
+// runs at the first look that finds the dashboard back.
+func TestCameraWaitsForOtherApp(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+
+	f := &fake{dump: dumpGuestApp, obey: true}
+	l := &fakeLens{up: true}
+	s := cameraServer(f, l)
+	for range 30 {
+		s.checkCamera()
+		s.pause(cameraEvery)
+	}
+	if len(f.started) != 0 || f.dump != dumpGuestApp || l.restarts != 0 {
+		t.Fatalf("the app in front was covered: started %v, %d restart(s)", f.started, l.restarts)
+	}
+	if got := s.cameraStatus(); got != cameraNoFrames {
+		t.Errorf("while waiting: %s", got)
+	}
+	if n := strings.Count(logged.String(), busyApp+", the recovery waits"); n != 1 {
+		t.Errorf("the wait was logged %d time(s):\n%s", n, logged.String())
+	}
+
+	// Moonlight's error box and its PC list are apps too.
+	for _, dump := range []string{dumpErrorBox, dumpPCList} {
+		f.dump = dump
+		s.checkCamera()
+		if len(f.started) != 0 {
+			t.Fatalf("started %v over %q", f.started, firstWord(dump))
+		}
+	}
+
+	f.dump = dumpHA
+	s.checkCamera()
+	if s.cameraStatus() != cameraOK || l.restarts != 1 || count(f.started, lenscastActivity) != 1 || s.display() != displayHA {
+		t.Errorf("with the dashboard back: %s, %d restart(s), started %v", s.cameraStatus(), l.restarts, f.started)
+	}
+
+	// A second outage under the same app is logged again.
+	l.hasCam, f.dump = false, dumpGuestApp
+	s.checkCamera()
+	s.checkCamera()
+	if n := strings.Count(logged.String(), busyApp+", the recovery waits"); n != 2 || l.restarts != 1 {
+		t.Errorf("second outage: logged %d time(s), %d restart(s)", n, l.restarts)
+	}
+}
+
+// A screen that can't be read may hold someone's app: the recovery waits too.
+func TestCameraWaitsForUnreadableScreen(t *testing.T) {
+	f := &fake{dump: dumpHA, obey: true, frontErr: errors.New("dumpsys refused")}
+	l := &fakeLens{up: true}
+	s := cameraServer(f, l)
+	s.checkCamera()
+	s.checkCamera()
+	if len(f.started) != 0 || s.cam.waiting != busyUnread {
+		t.Errorf("started %v, waiting %q", f.started, s.cam.waiting)
+	}
+	f.frontErr = nil
+	s.checkCamera()
+	if s.cameraStatus() != cameraOK || s.cam.waiting != "" || s.cam.blind != 0 {
+		t.Errorf("readable again: %s, waiting %q, blind %d", s.cameraStatus(), s.cam.waiting, s.cam.blind)
+	}
+}
+
+// Never readable (Termux without its two permissions): the camera isn't left
+// down for that. After ten looks the recovery runs blind, and the next outage
+// doesn't wait again.
+func TestCameraScreenNeverReadable(t *testing.T) {
+	f := &fake{dump: dumpHA, obey: true, frontErr: errors.New("dumpsys refused")}
+	l := &fakeLens{up: true}
+	s := cameraServer(f, l)
+	s.checkCamera()
+	for range cameraBlindLooks {
+		s.checkCamera()
+	}
+	if l.restarts != 0 || len(f.started) != 0 {
+		t.Fatalf("within the wait: %d restart(s), started %v", l.restarts, f.started)
+	}
+	s.checkCamera()
+	if l.restarts != 1 || count(f.started, lenscastActivity) != 1 {
+		t.Fatalf("after the wait: %d restart(s), started %v", l.restarts, f.started)
+	}
+	l.hasCam = false
+	s.checkCamera()
+	s.checkCamera()
+	if l.restarts != 2 {
+		t.Errorf("the next outage: %d restart(s)", l.restarts)
+	}
+}
+
+// LensCast left in front by a recovery whose way back to the dashboard didn't
+// take is nobody's app: the next recovery runs, and tries the way back again.
+func TestCameraLensCastLeftInFront(t *testing.T) {
+	f := &fake{dump: dumpLensCast, obey: true}
+	l := &fakeLens{up: true}
+	s := cameraServer(f, l)
+	s.checkCamera()
+	s.checkCamera()
+	if s.cameraStatus() != cameraOK || l.restarts != 1 || s.display() != displayHA {
+		t.Errorf("%s, %d restart(s), started %v", s.cameraStatus(), l.restarts, f.started)
+	}
+}
+
+// A Home Assistant component without its package (a server.env edited by
+// hand) has no dashboard to recognise: as without Home Assistant.
+func TestCameraNoHAPackage(t *testing.T) {
+	f := &fake{dump: dumpGuestApp, obey: true}
+	l := &fakeLens{up: true}
+	s := cameraServer(f, l)
+	s.cfg.HAPackage = ""
+	s.checkCamera()
+	s.checkCamera()
+	if l.restarts != 1 {
+		t.Errorf("%d restart(s), started %v", l.restarts, f.started)
+	}
+}
+
+// A tablet without Home Assistant has no dashboard to wait for: the recovery
+// runs over anything but a stream, and gives the screen to the home screen.
+func TestCameraWithoutHomeAssistant(t *testing.T) {
+	f := &fake{dump: dumpGuestApp, obey: true}
+	l := &fakeLens{up: true}
+	s := cameraServer(f, l)
+	s.cfg.Components = []string{"moonlight", componentCamera}
+	s.cfg.HAPackage = ""
+	s.checkCamera()
+	s.checkCamera()
+	if l.restarts != 1 || count(f.started, lenscastActivity) != 1 || !strings.Contains(f.started[len(f.started)-1], "category.HOME") {
+		t.Fatalf("%d restart(s), started %v", l.restarts, f.started)
+	}
+
+	l.hasCam, f.dump = false, dumpStream
+	s.checkCamera()
+	s.checkCamera()
+	if l.restarts != 1 || f.dump != dumpStream {
+		t.Errorf("the stream was interrupted: %d restart(s), started %v", l.restarts, f.started)
 	}
 }
 
