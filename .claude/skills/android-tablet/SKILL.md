@@ -24,9 +24,11 @@ description: The design and the traps of android.sh and of an Android tablet it 
   runs as Termux:API scheduled job 7923 (persisted, every 15 min, Android's minimum) and
   restarts sshd, the sound boot script and tablet-server when seen down twice 10 s apart
   (`~/keepalive.log`). It never runs `10-dashboard`. The persisted job can fire at boot
-  *before* Termux:Boot (2026-11-13: both started everything, two players with one MAC
-  flooded Music Assistant), so `start-squeezelite` and `tablet-server-run` each refuse a
-  second instance (a pid file in `$PREFIX/var/run`, checked against `/proc`): keep it. Termux:API must be on the battery
+  *before* Termux:Boot, at the same moment, or twice at once, and two players with one MAC
+  flood Music Assistant: `start-squeezelite`, `tablet-server-run` and `tablet-keepalive`
+  each take a `flock` on descriptor 9 (`one_instance`, `$PREFIX/var/run/<script>.lock`) and a
+  second copy exits. Any child added to them that can outlive the script is started with
+  `9>&-`, or it keeps the lock and no relaunch works. Termux:API must be on the battery
   allowlist like Termux (never opened, it sits in the NEVER standby bucket, whose jobs may
   never run). With `--network none` `termux-job-scheduler -p` lists nothing (Termux:API hits
   a null pointer printing the job): read `/system/bin/dumpsys jobscheduler` instead. Test it

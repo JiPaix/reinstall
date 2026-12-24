@@ -130,6 +130,25 @@ LENSCAST_CREDS='~/.config/lenscast/credentials'   # on the tablet; kept across r
 PULSE_RUNS='grep -qx pulseaudio /proc/[0-9]*/comm 2>/dev/null'
 PULSE_KILL='for p in $(grep -lx pulseaudio /proc/[0-9]*/comm 2>/dev/null | cut -d/ -f3); do kill -9 "$p"; done'
 
+# The lines that let one instance of a tablet script run, whoever starts it:
+# Termux:Boot and the keepalive job do at the same moment after a boot, and a
+# pid file read then written let both through (2026-12-24: two players with one
+# MAC, flooding Music Assistant). The kernel drops the lock with the last
+# process that holds descriptor 9: nothing stale after a power cut, but a
+# child that can outlive the script must be started with 9>&-, or it bars the
+# next one. Only "held" ends the script, with a status of its own (75: Android's
+# linker says 1 for a flock that can't load). A flock that can't run, or a lock
+# file that can't be opened (tried first in a subshell: a failed exec ends dash),
+# must not leave the tablet silent.
+one_instance() {
+  cat <<EOF
+mkdir -p $TERMUX_PREFIX/var/run
+( : > $TERMUX_PREFIX/var/run/$1.lock ) 2>/dev/null && exec 9> $TERMUX_PREFIX/var/run/$1.lock
+flock -n -E 75 9
+[ \$? = 75 ] && exit 0
+EOF
+}
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -1295,16 +1314,11 @@ EOF
 # Written by android.sh (reinstall). Termux:Boot runs this once at boot. The
 # wake lock keeps Android from suspending Termux; the loop restarts squeezelite
 # if it exits. android.sh reads the squeezelite line back: keep its shape.
-# One instance only: the keepalive job can fire at boot before Termux:Boot ran
-# this, and both start it (2026-11-13: two players with one MAC, flooding Music
-# Assistant). The pid file is checked against /proc, so a stale one is ignored.
-mkdir -p $TERMUX_PREFIX/var/run
-pidfile=$TERMUX_PREFIX/var/run/start-squeezelite.pid
-old="\$(cat "\$pidfile" 2>/dev/null)"
-[ -n "\$old" ] && [ "\$old" != \$\$ ] && grep -q start-squeezelite "/proc/\$old/cmdline" 2>/dev/null && exit 0
-echo \$\$ > "\$pidfile"
-termux-wake-lock
-pulseaudio --start --exit-idle-time=-1
+# One instance only: the keepalive job can start this at the same moment as
+# Termux:Boot. Descriptor 9 holds the lock: no lasting child is to inherit it.
+$(one_instance start-squeezelite)
+termux-wake-lock 9>&-
+pulseaudio --start --exit-idle-time=-1 9>&-
 
 # A PulseAudio that stopped answering takes the player and the network output
 # with it: replace it, and squeezelite with it (the loop below restarts it).
@@ -1326,12 +1340,12 @@ while sleep 30; do
         echo "\$(date '+%F %T') PulseAudio stopped answering and its replacement doesn't answer either: tried again every 30 s" >> ~/audio-watchdog.log
         stuck=1
     fi
-done &
+done 9>&- &
 
 $(if [ "$WANT_PLAYER" = true ]; then cat <<PLAYER
 while true; do
-    squeezelite -n "$PLAYER_NAME" -o tablet -s $SERVER -m $PLAYER_MAC
-    sleep 5
+    squeezelite -n "$PLAYER_NAME" -o tablet -s $SERVER -m $PLAYER_MAC 9>&-
+    sleep 5 9>&-
 done
 PLAYER
 else echo "# No music player on this tablet: only the watchdog above keeps running.
@@ -1544,11 +1558,7 @@ EOF
 # Written by android.sh (reinstall): tablet-server with its settings, restarted
 # if it exits. One instance only (see start-squeezelite): a second one would
 # retry the bound port forever and empty the log.
-mkdir -p $TERMUX_PREFIX/var/run
-pidfile=$TERMUX_PREFIX/var/run/tablet-server-run.pid
-old="\$(cat "\$pidfile" 2>/dev/null)"
-[ -n "\$old" ] && [ "\$old" != \$\$ ] && grep -q tablet-server-run "/proc/\$old/cmdline" 2>/dev/null && exit 0
-echo \$\$ > "\$pidfile"
+$(one_instance tablet-server-run)
 set -a
 . ~/.config/tablet-server/server.env
 # LensCast's login and token, for the camera (kept apart: they outlive a run).
@@ -1557,8 +1567,8 @@ set +a
 PATH="\$HOME/.local/bin:\$PATH"
 : > ~/tablet-server.log
 while true; do
-    tablet-server >> ~/tablet-server.log 2>&1
-    sleep 5
+    tablet-server >> ~/tablet-server.log 2>&1 9>&-
+    sleep 5 9>&-
 done
 EOF
   tablet_ssh_in 'cat > ~/.termux/boot/20-tablet-server && chmod 700 ~/.termux/boot/20-tablet-server' <<EOF
@@ -1605,6 +1615,8 @@ apply_keepalive() {
 #!$TERMUX_PREFIX/bin/sh
 # Written by android.sh (reinstall). Termux:API's job scheduler runs this about
 # every 15 min: restarts what the boot scripts started when Android killed it.
+# One instance only: Android can start the job twice at boot (2026-12-22).
+$(one_instance tablet-keepalive)
 down() {
     [ -e ~/.termux/boot/00-sshd ] && ! pgrep -x sshd >/dev/null && echo sshd
     [ -x ~/.termux/boot/start-squeezelite ] && ! pgrep -f 'boot/[s]tart-squeezelite' >/dev/null && echo sound
@@ -1612,13 +1624,13 @@ down() {
 }
 before="\$(down)"
 [ -n "\$before" ] || exit 0
-sleep 10
+sleep 10 9>&-
 for part in \$(down); do
     case " \$(echo \$before) " in *" \$part "*) ;; *) continue ;; esac
     case \$part in
-        sshd) sshd ;;
-        sound) setsid nohup ~/.termux/boot/start-squeezelite >/dev/null 2>&1 & ;;
-        tablet-server) setsid nohup ~/.termux/boot/20-tablet-server >/dev/null 2>&1 & ;;
+        sshd) sshd 9>&- ;;
+        sound) setsid nohup ~/.termux/boot/start-squeezelite >/dev/null 2>&1 9>&- & ;;
+        tablet-server) setsid nohup ~/.termux/boot/20-tablet-server >/dev/null 2>&1 9>&- & ;;
     esac
     echo "\$(date '+%F %T') \$part was down: restarted" >> ~/keepalive.log
 done
