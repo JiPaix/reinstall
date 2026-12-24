@@ -60,6 +60,8 @@ description: The design and the traps of android.sh and of an Android tablet it 
   it beside the old one over SSH, `mv` it over, `pkill -x tablet-server` — the run loop
   starts it within 5 s and the log goes on. Only while `/state` says `camera: ok`: killed
   while `recovering`, the server leaves LensCast in front and nothing gives the screen back.
+  A running loop script is replaced by `mv` too, never by `cat >` over it (dash reads its
+  file as it runs), then restarted as `--rename` does: PulseAudio stays up.
 - **The camera** is LensCast (`com.raulshma.lenscast`, F-Droid, installed over adb with
   CAMERA and POST_NOTIFICATIONS, no mic), RTSP on 8554, set up through its API on 8080 by
   `apply_camera`, and kept streaming by tablet-server (`tablet/camera.go`). **Android gives
