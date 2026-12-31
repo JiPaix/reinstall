@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// stubScripts puts fake soundbar-status / audio-eq scripts first on PATH.
+// stubScripts puts fake soundbar-status / audio-eq / pc-busy scripts first on PATH.
 // audio-eq keeps its state in a file, like the real one.
 func stubScripts(t *testing.T) {
 	t.Helper()
@@ -20,6 +20,7 @@ func stubScripts(t *testing.T) {
 		}
 	}
 	write("soundbar-status", `echo '{ "soundbar": true, "eq": true }'`+"\n")
+	write("pc-busy", `echo '{"busy":true,"reasons":["ssh: 192.168.1.9"]}'`+"\n")
 	write("audio-eq", `state="`+dir+`/state"
 case "$1" in
   on|off) echo "$1" > "$state" ;;
@@ -59,6 +60,8 @@ func TestRoutes(t *testing.T) {
 		{"POST", "/eq/on", 200, `{ "eq": true }`},
 		{"POST", "/eq/loud", 400, `{"error":"invalid state \"loud\": must be on or off"}`},
 		{"GET", "/eq/off", 405, ""}, // switching is a POST
+		{"GET", "/busy", 200, `{"busy":true,"reasons":["ssh: 192.168.1.9"]}`},
+		{"POST", "/busy", 405, ""},
 		{"GET", "/healthz", 200, `{"status":"ok"}`},
 	} {
 		code, body := call(t, h, tc.method, tc.path, "")
