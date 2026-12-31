@@ -3,11 +3,11 @@
 Personal dotfiles-style toolkit. Each top-level `*.sh` (`screen.sh`, `audio.sh`) downloads
 prebuilt Go binaries from the latest GitHub Release, runs an interactive TUI setup, generates
 a final shell script + systemd units from templates, and installs everything to `~/.local/bin`
-/ `~/.config/systemd/user`. `power.sh` and `session.sh` are exceptions — see their gotchas
-below — and so is `android.sh` (an Android tablet as player, network output, Home Assistant
+/ `~/.config/systemd/user`. `power.sh`, `session.sh` and `zen.sh` are exceptions — see their
+gotchas below — and so is `android.sh` (an Android tablet as player, network output, Home Assistant
 and Moonlight screen, camera): its design and traps are the `android-tablet` skill, to load
 before any work on `android.sh`, `tablet/` or a tablet. What was written but never run for
-real is listed in two skills: `tests-left` (screen, audio, release) and `android-tests-left`
+real is listed in two skills: `tests-left` (screen, audio, zen, release) and `android-tests-left`
 (the tablet).
 
 Two rules on a tablet hold before that skill is loaded: `~/.termux/boot/10-dashboard` and
@@ -75,6 +75,14 @@ hold before those are loaded:
   `default_permissions ""` means a wrong password is silently refused everything.
   A fourth one, `tablet-server` :7923, runs on each tablet (the `android-tablet` skill): same
   middleware, allowlist only, its `server.env` in Termux.
+
+### Zen
+
+- `zen.sh` (KDE only; no question, no download, no Go) is the PC side of the Zen Browser Claude
+  drives from the server; the extension and the service there belong to the `server` session.
+  Its `pc-busy` is what Home Assistant asks, through `GET /busy` of `soundbar-status-server`,
+  before it powers the PC off: a check that fails must add a reason, never stay silent.
+- `~/.config/autostart/zen.desktop` starts Zen without Marionette.
 
 ### Power and session
 

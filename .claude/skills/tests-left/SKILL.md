@@ -1,11 +1,11 @@
 ---
 name: tests-left
-description: What was written on 2026-10-11/12 and never run for real, outside the tablet — Input Home on the Android TV, the single-screen refusal, the audio wizard's ranked mics and keepalive tuner, the release build, the Home Assistant side. Use when the user asks what is left to test, wants to continue testing screen.sh or audio.sh, or before trusting one of these features. The tablet's own list is the android-tests-left skill.
+description: What was written and never run for real, outside the tablet — Input Home on the Android TV, the single-screen refusal, the audio wizard's ranked mics and keepalive tuner, the release build, zen.sh and its pc-busy, the Home Assistant side. Use when the user asks what is left to test, wants to continue testing screen.sh, audio.sh or zen.sh, or before trusting one of these features. The tablet's own list is the android-tests-left skill.
 ---
 
-# Tests still to run (screen, audio, release, Home Assistant)
+# Tests still to run (screen, audio, release, zen, Home Assistant)
 
-Written and committed on 2026-10-11/12, tested with stubs or in part only. The tablet
+Tested with stubs or in part only. The tablet
 (`android.sh`, tablet-server) has its own list: the `android-tests-left` skill.
 
 When a test below passes, delete its entry here (and tell the user); when it fails, fix the
@@ -84,6 +84,17 @@ Left: a normal run (no `--local`) of `screen.sh` and `android.sh` that fetches t
   `choices.json` gets its `model`/`card_name`, and the rule is still there afterwards. Also
   never tried: a dongle unplugged and plugged back, and a file in
   `~/.config/soundbar-setup/mics/` replacing the built-in chain (unit-tested only).
+
+## zen.sh
+
+Installed on this PC. The KWin script was only run in a headless nested KWin, with stand-in
+windows.
+
+- **A boot nobody touches** (woken by Home Assistant or on a timer): `pc-busy`, asked over ssh
+  or HTTP, must show no `input:` reason, and Zen must be open. If there is one,
+  `/run/user/1000/pc-input` says which watcher wrote it, and its date when.
+- **The real windows of Zen's extension**, once it exists: the three states, and
+  `zen-interaction` on the TV (scale 2) while the user works there.
 
 ## Home Assistant side (the Home Assistant session's, on the server; `ha` below)
 

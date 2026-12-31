@@ -79,6 +79,7 @@ output that has one:
 | `GET /status` | `{ "soundbar": true, "eq": true }` |
 | `GET /eq` | `{ "eq": true }` |
 | `POST /eq/on`, `POST /eq/off` | the new state |
+| `GET /busy` | `{ "busy": true, "reasons": ["ssh: 192.168.1.9"] }` (needs [Zen](#zen)) |
 
 The same switch from a terminal: `audio-eq on`, `audio-eq off`. It survives a
 reboot, and leaves the swapped channels alone.
@@ -123,6 +124,27 @@ bash <(curl -fsSL https://raw.githubusercontent.com/JiPaix/reinstall/main/sessio
 With autologin on, give your wallet an empty password once — KWalletManager →
 kdewallet → Change Password… — or apps that store passwords in it will ask for
 it after every boot.
+
+## Zen
+
+> [!NOTE]
+> KDE Plasma only. Install [Zen Browser](https://zen-browser.app/) yourself first.
+
+The PC side of a Zen Browser that Claude drives from another machine: Home
+Assistant wakes the PC for it, and turns it off again once nobody needs it.
+
+- Zen starts with the session;
+- the windows Claude works in stay minimized, and one comes forward, on the
+  screen you are using, only when it needs you;
+- `pc-busy` says whether the PC is in use, and why: keyboard or mouse used, or a
+  gamepad connected, since power-on, an open Claude session, an incoming SSH
+  session, something blocking sleep or shutdown, a video, a sound playing. The
+  audio setup's service answers it on `GET /busy`. Power off only on an answer that
+  says `"busy": false`: an error is not a "no".
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/JiPaix/reinstall/main/zen.sh)
+```
 
 ## Android tablet
 
